@@ -4,10 +4,14 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "bun run --parallel dev:api dev:web",
+    "dev:api": "bun --watch server/index.js --api-only",
+    "dev:web": "vite",
+    "start": "bun server/index.js",
+    "test": "bun test",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "bun server/index.js"
   },
   "dependencies": {
     "axios": "^1.18.1",

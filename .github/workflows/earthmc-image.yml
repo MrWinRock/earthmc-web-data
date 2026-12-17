@@ -1,0 +1,89 @@
+name: EarthMC image
+on:
+  push:
+    branches: [master, earthmc-vps-rollout]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: earthmc-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-publish:
+    if: github.repository == 'MrWinRock/earthmc-web-data'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and test the production image
+        run: docker build --platform linux/amd64 --provenance=false --tag earthmc:ci .
+      - name: Verify container serving and Compose configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker network create shared
+          printf 'API_KEY=ci-smoke-placeholder\n' > deploy/.env
+          export EARTHMC_IMAGE=earthmc:ci
+          trap 'docker compose -f deploy/compose.yaml down' EXIT
+          docker compose -f deploy/compose.yaml config --quiet
+          docker compose -f deploy/compose.yaml up -d --pull never --wait --wait-timeout 90
+          # Request the service as another container on NPM's shared network.
+          docker run --rm --network shared --entrypoint bun earthmc:ci -e "
+            const get = (path) => fetch('http://earthmc:3000' + path);
+            const health = await get('/health');
+            if (!health.ok || (await health.json()).status !== 'ok') throw Error('health');
+            const route = await get('/players');
+            if (!route.ok || !route.headers.get('content-type')?.includes('text/html') || !(await route.text()).includes('id=\"root\"')) throw Error('SPA route');
+            if ((await get('/api/v4/not-a-route')).status !== 404) throw Error('API boundary');
+          "
+      - name: Publish immutable image
+        id: publish
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/mrwinrock/earthmc-web-data"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset REGISTRY_TOKEN
+          trap 'docker logout ghcr.io' EXIT
+          ref="$image:sha-$GITHUB_SHA"
+          docker tag earthmc:ci "$ref"
+          docker push "$ref"
+          digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')"
+          printf 'Image: `%s`\n' "$image@$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+  deploy-private:
+    if: github.repository == 'MrWinRock/earthmc-web-data' && github.ref == 'refs/heads/master'
+    needs: verify-and-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Join Tailscale as EarthMC CI
+        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+      - name: Deploy the tested digest to Labs
+        shell: bash
+        env:
+          EARTHMC_DIGEST: ${{ needs.verify-and-publish.outputs.digest }}
+          EARTHMC_SSH_KEY: ${{ secrets.EARTHMC_SSH_KEY }}
+        run: bash deploy/ci-ssh.sh

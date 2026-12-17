@@ -1,0 +1,25 @@
+name: earthmc
+services:
+  earthmc:
+    image: ${EARTHMC_IMAGE:?Set EARTHMC_IMAGE to the approved image digest}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      shared:
+        aliases:
+          - earthmc
+networks:
+  shared:
+    external: true
+    name: shared
