@@ -21,7 +21,9 @@ jobs:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           audience: ${{ secrets.TS_AUDIENCE }}
           tags: tag:ci
-      - name: Confirm Labs SSH host key without logging in
+      - name: Verify host key and restricted SSH login
+        env:
+          EARTHMC_SSH_KEY: ${{ secrets.EARTHMC_SSH_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -40,4 +42,15 @@ jobs:
             echo "::error::Labs host key did not match the already trusted fingerprint."
             exit 1
           fi
-          echo 'The release runner reached Labs SSH and verified its host key. No login was attempted.' >> "$GITHUB_STEP_SUMMARY"
+          key="$(mktemp)"
+          trap 'rm -f "$known" "$key"' EXIT
+          printf '%s\n' "$EARTHMC_SSH_KEY" | tr -d '\r' > "$key"
+          chmod 600 "$key"
+          ssh_opts=(-i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known" -o ConnectTimeout=10 -p 2222)
+          [[ "$(ssh "${ssh_opts[@]}" nongwin@"$host" check)" == earthmc-ssh-ok ]]
+          set +e
+          ssh "${ssh_opts[@]}" nongwin@"$host" id >/dev/null 2>&1
+          denied=$?
+          set -e
+          [[ "$denied" == 64 ]]
+          echo 'EarthMC CI key authenticated; a general shell command was refused.' >> "$GITHUB_STEP_SUMMARY"
