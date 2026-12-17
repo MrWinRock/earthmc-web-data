@@ -14,23 +14,12 @@ import type {
 
 export const http = axios.create({ baseURL: EARTHMC_API_URL });
 
-/**
- * The EarthMC v4 API accepts a JSON body of `{ query, template }` on its POST
- * endpoints. We send it with `Content-Type: text/plain` on purpose: that keeps
- * the request a CORS "simple request" and avoids an OPTIONS preflight the API
- * does not answer. Do not switch to application/json — it breaks in-browser.
- */
 async function postQuery<T>(
   path: string,
   query: unknown[],
-  options: { template?: Record<string, unknown>; signal?: AbortSignal } = {}
+  signal?: AbortSignal,
 ): Promise<T> {
-  const body: Record<string, unknown> = { query };
-  if (options.template) body.template = options.template;
-  const res = await http.post<T>(path, JSON.stringify(body), {
-    headers: { "Content-Type": "text/plain" },
-    signal: options.signal,
-  });
+  const res = await http.post<T>(path, { query }, { signal });
   return res.data;
 }
 
@@ -65,16 +54,16 @@ export const api = {
     get<QuarterBasic[]>("/quarters", signal),
 
   queryPlayers: (ids: string[], signal?: AbortSignal) =>
-    postQuery<PlayerDetailed[]>("/players", ids, { signal }),
+    postQuery<PlayerDetailed[]>("/players", ids, signal),
   queryTowns: (ids: string[], signal?: AbortSignal) =>
-    postQuery<TownDetailed[]>("/towns", ids, { signal }),
+    postQuery<TownDetailed[]>("/towns", ids, signal),
   queryNations: (ids: string[], signal?: AbortSignal) =>
-    postQuery<NationDetailed[]>("/nations", ids, { signal }),
+    postQuery<NationDetailed[]>("/nations", ids, signal),
   queryQuarters: (ids: string[], signal?: AbortSignal) =>
-    postQuery<QuarterDetailed[]>("/quarters", ids, { signal }),
+    postQuery<QuarterDetailed[]>("/quarters", ids, signal),
 
   nearby: (query: NearbyQuery, signal?: AbortSignal) =>
-    postQuery<NearbyResult[][]>("/nearby", [query], { signal }),
+    postQuery<NearbyResult[][]>("/nearby", [query], signal),
   location: (coords: [number, number], signal?: AbortSignal) =>
-    postQuery<LocationResult[]>("/location", [coords], { signal }),
+    postQuery<LocationResult[]>("/location", [coords], signal),
 };

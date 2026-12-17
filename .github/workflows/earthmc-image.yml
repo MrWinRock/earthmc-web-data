@@ -1,0 +1,56 @@
+name: EarthMC image
+on:
+  push:
+    branches: [release, earthmc-vps-rollout]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-publish:
+    if: github.repository == 'MrWinRock/earthmc-web-data'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and test the production image
+        run: docker build --tag earthmc:ci .
+      - name: Verify container serving and Compose configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker network create shared
+          printf 'API_KEY=ci-smoke-placeholder\n' > deploy/.env
+          export EARTHMC_IMAGE=earthmc:ci
+          trap 'docker compose -f deploy/compose.yaml down' EXIT
+          docker compose -f deploy/compose.yaml config --quiet
+          docker compose -f deploy/compose.yaml up -d --pull never --wait --wait-timeout 90
+          # Request the service as another container on NPM's shared network.
+          docker run --rm --network shared --entrypoint bun earthmc:ci -e "
+            const get = (path) => fetch('http://earthmc:3000' + path);
+            const health = await get('/health');
+            if (!health.ok || (await health.json()).status !== 'ok') throw Error('health');
+            const route = await get('/players');
+            if (!route.ok || !route.headers.get('content-type')?.includes('text/html') || !(await route.text()).includes('id=\"root\"')) throw Error('SPA route');
+            if ((await get('/api/v4/not-a-route')).status !== 404) throw Error('API boundary');
+          "
+      - name: Publish immutable image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/mrwinrock/earthmc-web-data"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset REGISTRY_TOKEN
+          trap 'docker logout ghcr.io' EXIT
+          ref="$image:sha-$GITHUB_SHA"
+          docker tag earthmc:ci "$ref"
+          docker push "$ref"
+          immutable="$(docker image inspect "$ref" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -Ex 'ghcr\.io/mrwinrock/earthmc-web-data@sha256:[0-9a-f]{64}')"
+          printf 'Image: `%s`\n' "$immutable" >> "$GITHUB_STEP_SUMMARY"
