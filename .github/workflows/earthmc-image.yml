@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and test the production image
-        run: docker build --tag earthmc:ci .
+        run: docker build --platform linux/amd64 --provenance=false --tag earthmc:ci .
       - name: Verify container serving and Compose configuration
         shell: bash
         run: |
@@ -52,5 +52,5 @@ jobs:
           ref="$image:sha-$GITHUB_SHA"
           docker tag earthmc:ci "$ref"
           docker push "$ref"
-          immutable="$(docker image inspect "$ref" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -Ex 'ghcr\.io/mrwinrock/earthmc-web-data@sha256:[0-9a-f]{64}')"
-          printf 'Image: `%s`\n' "$immutable" >> "$GITHUB_STEP_SUMMARY"
+          digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')"
+          printf 'Image: `%s`\n' "$image@$digest" >> "$GITHUB_STEP_SUMMARY"
