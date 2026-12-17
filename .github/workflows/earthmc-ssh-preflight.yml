@@ -20,7 +20,7 @@ jobs:
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:earthmc-ci
+          tags: tag:ci
       - name: Confirm Labs SSH host key without logging in
         shell: bash
         run: |
