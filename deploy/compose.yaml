@@ -4,7 +4,7 @@ services:
     image: ${EARTHMC_IMAGE:?Set EARTHMC_IMAGE to the approved image digest}
     restart: unless-stopped
     env_file:
-      - .env
+      - .env.runtime
     environment:
       HOST: 0.0.0.0
       PORT: "3000"
