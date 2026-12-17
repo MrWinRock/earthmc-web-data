@@ -1,10 +1,14 @@
 name: EarthMC image
 on:
   push:
-    branches: [release, earthmc-vps-rollout]
+    branches: [master, earthmc-vps-rollout]
 
 permissions:
   contents: read
+
+concurrency:
+  group: earthmc-image-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify-and-publish:
@@ -14,6 +18,8 @@ jobs:
       packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -40,6 +46,7 @@ jobs:
             if ((await get('/api/v4/not-a-route')).status !== 404) throw Error('API boundary');
           "
       - name: Publish immutable image
+        id: publish
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -54,3 +61,29 @@ jobs:
           docker push "$ref"
           digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')"
           printf 'Image: `%s`\n' "$image@$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+  deploy-private:
+    if: github.repository == 'MrWinRock/earthmc-web-data' && github.ref == 'refs/heads/master'
+    needs: verify-and-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Join Tailscale as EarthMC CI
+        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+      - name: Deploy the tested digest to Labs
+        shell: bash
+        env:
+          EARTHMC_DIGEST: ${{ needs.verify-and-publish.outputs.digest }}
+          EARTHMC_SSH_KEY: ${{ secrets.EARTHMC_SSH_KEY }}
+        run: bash deploy/ci-ssh.sh
