@@ -1,0 +1,43 @@
+name: EarthMC Labs SSH preflight
+on:
+  push:
+    branches: [release]
+    paths:
+      - .github/workflows/earthmc-ssh-preflight.yml
+
+permissions: {}
+
+jobs:
+  verify-labs-ssh:
+    if: github.repository == 'MrWinRock/earthmc-web-data' && github.ref == 'refs/heads/release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Join Tailscale as EarthMC CI
+        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:earthmc-ci
+      - name: Confirm Labs SSH host key without logging in
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$(tailscale status --json | jq -er '
+            [.Peer[]? | select(.HostName == "labs") | (.TailscaleIPs // [])[] | select(test("^100[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}$"))]
+            | if length == 1 then .[0] else error("Expected one Labs IPv4 peer visible to this identity") end
+          ')"
+          known="$(mktemp)"
+          trap 'rm -f "$known"' EXIT
+          if ! ssh-keyscan -T 8 -p 2222 -t ed25519 "$host" > "$known" 2>/dev/null || [[ ! -s "$known" ]]; then
+            echo "::error::Labs did not return an ED25519 host key on TCP 2222."
+            exit 1
+          fi
+          fingerprint="$(ssh-keygen -E sha256 -lf "$known" | awk '{ print $2 }' | sort -u)"
+          if [[ "$fingerprint" != 'SHA256:korYDrtGBPryAPj1lPoMToDbK5A10g3DxwvGHtPx+Qs' ]]; then
+            echo "::error::Labs host key did not match the already trusted fingerprint."
+            exit 1
+          fi
+          echo 'The release runner reached Labs SSH and verified its host key. No login was attempted.' >> "$GITHUB_STEP_SUMMARY"
