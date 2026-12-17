@@ -14,5 +14,8 @@ If verification fails, the handler attempts to restore the previous image.
 The Tailscale credential must trust
 `repo:MrWinRock/earthmc-web-data:ref:refs/heads/master`. Use repository secrets
 `TS_OAUTH_CLIENT_ID`, `TS_AUDIENCE`, and `EARTHMC_SSH_KEY`. The upstream
-`API_KEY` stays only in the owner-readable `.env` on Labs. The stack publishes no
-host ports. DNS and public reverse proxy routing are a separate rollout.
+`API_KEY` stays only in the owner-readable `.env.runtime` on Labs. The default
+`.env` stores only the pinned `EARTHMC_IMAGE` digest. Run `docker compose ps`,
+`docker compose logs earthmc`, or `docker compose config --quiet` from
+`/opt/stacks/earthmc` without flags. Do not commit either environment file.
+The stack publishes no host ports. DNS and public proxy routing are managed separately.
